@@ -1,0 +1,63 @@
+{
+  "expo": {
+    "name": "Police Operations Beta",
+    "slug": "police-operations-beta",
+    "owner": "saavypurplesquirrel",
+    "version": "1.0.0",
+    "platforms": [
+      "android",
+      "ios"
+    ],
+    "ios": {
+      "bundleIdentifier": "com.saavypurplesquirrel.policeoperations.beta",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSAllowsArbitraryLoadsInWebContent": false,
+          "NSAllowsArbitraryLoadsForMedia": false,
+          "NSAllowsLocalNetworking": false,
+          "NSExceptionDomains": {}
+        }
+      }
+    },
+    "android": {
+      "package": "com.saavypurplesquirrel.policeoperations.beta",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ]
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Police Operations Beta lets you choose demonstration photos to attach to a report. Do not select real identity documents or sensitive images.",
+          "cameraPermission": "Police Operations Beta uses the camera when you choose to take a demonstration report photo. Do not photograph real identity documents or sensitive scenes.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Police Operations Beta uses your location while the app is in use when you choose to record a location for a demonstration report or request.",
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "2d43e46e-20ef-4298-b129-8c4153d68137"
+      }
+    }
+  }
+}

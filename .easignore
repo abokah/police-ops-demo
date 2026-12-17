@@ -1,0 +1,109 @@
+# Save as .easignore at the Git repository root, BESIDE Backend and Mobile.
+# This is an EAS mobile-build upload filter, NOT a change to Git tracking.
+# EAS uses this file instead of repository .gitignore rules for its upload.
+# Keep the existing .gitignore rules below synchronized when those rules change.
+# This filter is a starting point: inspect the actual local build archive before
+# any cloud upload. It cannot detect secrets embedded in included source code.
+
+# Existing repository .gitignore rules, preserved:
+# Node modules
+node_modules/
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment files
+.env
+.env.*
+
+# Expo
+.expo/
+dist/
+web-build/
+
+# React Native / Metro
+.metro-health-check*
+.expo-shared/
+
+# TypeScript
+*.tsbuildinfo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Optional editor folders
+.vscode/
+.idea/
+
+# Additional mobile-build exclusions:
+# Backend is deployed separately; it is not part of the installed mobile app.
+/Backend/
+
+# Version-control internals and local archive-inspection output.
+.git
+eas-archive*/
+eas-inspect*/
+
+# Local private data, backups, logs, reports and documentation folders.
+# Dedicated evidence and database-backup folders must remain outside this repo.
+/backups/
+/Backups/
+/backup/
+/uploads/
+/evidence/
+/private-evidence/
+/PoliceAppPrivateEvidenceTest/
+/PoliceAppDatabaseBackups/
+/docs/
+/documentation/
+/coverage/
+*.log
+*.dump
+*.backup
+*.bak
+*.sql
+*.pdf
+*.doc
+*.docx
+*.rtf
+*.xls
+*.xlsx
+*.ppt
+*.pptx
+*.zip
+*.7z
+*.tar
+*.gz
+
+# Local service/signing credentials. Future native-service integration may need
+# a narrowly reviewed file-environment-variable setup, NOT a blanket exception.
+/secrets/
+/credentials/
+/credentials.json
+/Mobile/credentials.json
+.npmrc
+.pypirc
+.netrc
+*.credentials.json
+*.service-account.json
+service-account*.json
+serviceAccount*.json
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.keystore
+*.jks
+*.mobileprovision
+
+# Do not exclude Mobile/src, package manifests/lockfiles, app.json, eas.json,
+# or required app assets. Do not add ! exceptions for private files.
+
+# Additional non-mobile archive exclusions
+/RenderTransportProbe/
+/prototype-run-guide.md
+/prototype-run-guide.txt

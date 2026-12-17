@@ -1,0 +1,53 @@
+Put something like this in it
+Project setup
+1. Install Node.js
+2. Install PostgreSQL and pgAdmin
+3. Install Expo Go on Android
+4. Open backend and mobile folders in VS Code
+Run backend
+
+cmd
+Copy code
+cd C:\Develop\Police\PoliceAppPhase1\Backend
+npm run dev
+
+Run mobile
+
+powershell
+Copy code
+cd C:\Develop\Police\PoliceAppPhase1\Mobile
+npx.cmd expo start --lan --clear
+
+Database requirements
+* PostgreSQL database name: police_app
+Important config
+* update mobile/src/config/appConfig.ts with your current local IP
+* update Backend/.env with your PostgreSQL password
+This kind of guide saves a lot of pain later.
+8. Mark prototype-only shortcuts
+You should note what is still “prototype mode”.
+Examples
+* password is still using the beginner shortcut / simplified auth
+* some flows use simulated dispatch updates
+* payment is simulated, not a real gateway
+* map is a prototype, not live GPS tracking from another real device
+* admin access is simplified
+* no production security hardening yet
+This is important for handoff so nobody mistakes the prototype for a production-ready system.
+9. Recommended immediate cleanup checklist
+Do these first:
+Mobile
+* create appConfig.ts
+* update api.ts to use it
+* remove duplicated payload creation where easy
+* keep screen names consistent
+Backend
+* remove /test-officers
+* remove any temporary inline test routes
+* make sure only real feature routes remain
+* confirm app.ts only wires real endpoints
+Project packaging
+* create a short run guide
+* write down the current local IP update step
+* note what is prototype-only
+

@@ -1,0 +1,9 @@
+// CITIZEN_PASSWORD_MVP_V1. Old unversioned citizen JWTs require normal re-login.
+import { NextFunction,Request,Response } from 'express';
+import jwt from 'jsonwebtoken';
+import { z } from 'zod';
+import { db } from '../config/db';
+import { env } from '../config/env';
+export interface CitizenAuthenticatedRequest extends Request{citizen?:{citizenId:string;credentialVersion:number};}
+const claims=z.object({userId:z.string().uuid(),tokenType:z.literal('CITIZEN'),credentialVersion:z.number().int().min(1).max(2147483646),exp:z.number().int().positive(),iat:z.number().int()});
+export async function requireCitizenAuth(req:CitizenAuthenticatedRequest,res:Response,next:NextFunction):Promise<void>{req.citizen=undefined;const header=req.headers.authorization;if(!header?.startsWith('Bearer ')||!header.slice(7).trim()){res.status(401).json({message:'Citizen login required'});return;}if(!env.JWT_SECRET||env.JWT_SECRET==='change-me-in-production'){res.status(503).json({message:'Authentication is temporarily unavailable.'});return;}let actor:string,version:number;try{const p=claims.safeParse(jwt.verify(header.slice(7).trim(),env.JWT_SECRET,{algorithms:['HS256'],issuer:'police-operations-api',audience:'police-citizen-app'}));if(!p.success)throw new Error();actor=p.data.userId;version=p.data.credentialVersion;}catch{res.status(401).json({message:'Citizen session invalid'});return;}try{const q=await db.query('SELECT id,credential_version FROM public.citizen_accounts WHERE id=$1::uuid AND active=TRUE AND credential_version=$2',[actor,version]);if(q.rows.length!==1){res.status(401).json({message:'Citizen session invalid'});return;}req.citizen={citizenId:q.rows[0].id,credentialVersion:q.rows[0].credential_version};}catch{res.status(503).json({message:'Authentication is temporarily unavailable.'});return;}next();}

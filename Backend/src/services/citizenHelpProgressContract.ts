@@ -1,0 +1,22 @@
+import { z } from 'zod';
+
+// CITIZEN_HELP_PROGRESS_MVP_V1. Read-only protocol; IDs/counts stay decimal text.
+export type HelpProgressKind='HELP_SUBMITTED'|'HELP_STATUS_CHANGED'|'HELP_ASSIGNMENT_UPDATED';
+export type HelpProgressEvent={id:string;kind:HelpProgressKind;previousStatus:string|null;recordedStatus:string;dispatchVersion:number|null;recordedAt:string};
+export type HelpProgressPage={citizenId:string;credentialVersion:number;requestId:string;requestNumber:string;currentStatus:string;checkedAt:string;before:string|null;totalRecorded:string;items:HelpProgressEvent[];nextBefore:string|null};
+export const progressUuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+export const progressId=(v:unknown):v is string=>typeof v==='string'&&/^[1-9][0-9]{0,18}$/.test(v)&&(v.length<19||v<='9223372036854775807');
+export const progressCount=(v:unknown):v is string=>v==='0'||progressId(v);
+export const progressLess=(a:string,b:string)=>a.length===b.length?a<b:a.length<b.length;
+export const progressVersion=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v)&&v>=1&&v<=2147483646;
+const utc=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.\d{6}Z$/.test(v)&&Number.isFinite(Date.parse(v));
+const status=(v:unknown):v is string=>typeof v==='string'&&['OPEN','ACKNOWLEDGED','EN_ROUTE','ARRIVED','CLOSED'].includes(v);
+function object(v:unknown):Record<string,unknown>{if(!v||typeof v!=='object'||Array.isArray(v))throw new Error('HELP_PROGRESS_UNCONFIRMED');return v as Record<string,unknown>;}
+function keys(v:object,expected:string[]){if(Object.keys(v).sort().join('|')!==[...expected].sort().join('|'))throw new Error('HELP_PROGRESS_UNCONFIRMED');}
+export function helpProgressEventValue(raw:unknown):HelpProgressEvent{const v=object(raw);keys(v,['id','kind','previousStatus','recordedStatus','dispatchVersion','recordedAt']);if(!progressId(v.id)||!status(v.recordedStatus)||!utc(v.recordedAt))throw new Error('HELP_PROGRESS_UNCONFIRMED');if(v.kind==='HELP_SUBMITTED'){if(v.previousStatus!==null||v.dispatchVersion!==null)throw new Error('HELP_PROGRESS_UNCONFIRMED');}else if(v.kind==='HELP_STATUS_CHANGED'){if(!status(v.previousStatus)||v.previousStatus===v.recordedStatus||v.dispatchVersion!==null)throw new Error('HELP_PROGRESS_UNCONFIRMED');}else if(v.kind==='HELP_ASSIGNMENT_UPDATED'){if(v.previousStatus!==null||!progressVersion(v.dispatchVersion))throw new Error('HELP_PROGRESS_UNCONFIRMED');}else throw new Error('HELP_PROGRESS_UNCONFIRMED');return v as HelpProgressEvent;}
+export function helpProgressPageValue(raw:unknown,actor:string,version:number,requestId:string,before:string|null):HelpProgressPage{const v=object(raw);keys(v,['citizenId','credentialVersion','requestId','requestNumber','currentStatus','checkedAt','before','totalRecorded','items','nextBefore']);if(!progressUuid(actor)||v.citizenId!==actor||!progressVersion(version)||v.credentialVersion!==version||!progressUuid(requestId)||v.requestId!==requestId||typeof v.requestNumber!=='string'||v.requestNumber.length<1||v.requestNumber.length>512||!status(v.currentStatus)||!utc(v.checkedAt)||v.before!==before||!(before===null||progressId(before))||!progressCount(v.totalRecorded)||!Array.isArray(v.items)||v.items.length>20||!(v.nextBefore===null||progressId(v.nextBefore)))throw new Error('HELP_PROGRESS_UNCONFIRMED');const items=v.items.map(helpProgressEventValue);if(progressLess(v.totalRecorded,String(items.length))||new Set(items.map(i=>i.id)).size!==items.length)throw new Error('HELP_PROGRESS_UNCONFIRMED');for(let i=0;i<items.length;i++)if((before!==null&&!progressLess(items[i].id,before))||(i>0&&!progressLess(items[i].id,items[i-1].id)))throw new Error('HELP_PROGRESS_UNCONFIRMED');if(v.nextBefore!==null&&(items.length!==20||items[items.length-1].id!==v.nextBefore))throw new Error('HELP_PROGRESS_UNCONFIRMED');return {...v,items} as HelpProgressPage;}
+export const helpProgressTitle=(kind:HelpProgressKind)=>({HELP_SUBMITTED:'Help submission recorded',HELP_STATUS_CHANGED:'Help status change recorded',HELP_ASSIGNMENT_UPDATED:'Assignment or ETA change recorded'})[kind];
+
+export const helpProgressQuerySchema=z.object({before:z.string().refine(progressId).optional()}).strict();
+export const helpProgressRequestSchema=z.string().uuid().transform(v=>v.toLowerCase());
+export class HelpProgressFailure extends Error{constructor(public code:string,public status=503){super(code);}}

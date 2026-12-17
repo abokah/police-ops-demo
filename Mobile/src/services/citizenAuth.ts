@@ -1,0 +1,7 @@
+// CITIZEN_PASSWORD_MVP_V1. Login attempt reservation protects against stale writes.
+import axios from 'axios';
+import { beginCitizenLoginAttempt,saveCitizenSessionIfMatches,clearCitizenSession } from './citizenSessionService';
+import type { CitizenProfile } from './citizenSessionService';
+interface CitizenLoginResponse{token:string;citizen:CitizenProfile;}
+export async function loginCitizen(email:string,password:string,allowed:()=>boolean=()=>true):Promise<CitizenLoginResponse>{const binding=await beginCitizenLoginAttempt();if(!allowed())throw new Error('LOGIN_NO_LONGER_ACTIVE');const api=axios.create({baseURL:binding.backend,timeout:20000}),r=await api.post('/citizen/auth/login',{email:email.trim().toLowerCase(),password}),data=r.data;if(!allowed()||typeof data?.token!=='string'||!data.token||typeof data?.citizen?.id!=='string'||typeof data?.citizen?.email!=='string'||typeof data?.citizen?.displayName!=='string')throw new Error('LOGIN_RESULT_UNCONFIRMED');const checked=await api.get('/sessions/citizen',{headers:{Authorization:'Bearer '+data.token,'Cache-Control':'no-store'}});if(checked.data?.citizen?.id!==data.citizen.id||checked.data?.citizen?.email!==data.citizen.email||!allowed())throw new Error('LOGIN_RESULT_UNCONFIRMED');if(!await saveCitizenSessionIfMatches(binding,data.token,data.citizen,allowed))throw new Error('A_NEWER_SESSION_OR_LOGIN_EXISTS_RETRY_MANUALLY');return data;}
+export async function logoutCitizen():Promise<void>{await clearCitizenSession();}

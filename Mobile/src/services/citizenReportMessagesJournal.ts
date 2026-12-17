@@ -1,0 +1,38 @@
+// CITIZEN_REPORT_MESSAGES_MVP_V1. Feature-only SecureStore records; no token persisted.
+// Max 20 references per API+role+actor. No deletion/automatic rotation of receipts.
+// State updates use new chunks then an atomic record-pointer replacement. A failed
+// partial write blocks further preparation rather than silently dropping a reference.
+import * as NativeMessageStore from 'expo-secure-store';
+const messageStoreOptions={keychainAccessible:NativeMessageStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY};
+async function messageStoreReady(){if(!await NativeMessageStore.isAvailableAsync())throw new Error('MESSAGE_SECURE_STORAGE_UNAVAILABLE');}
+const SecureStore={getItemAsync:async(k:string)=>{await messageStoreReady();return NativeMessageStore.getItemAsync(k,messageStoreOptions);},setItemAsync:async(k:string,v:string)=>{await messageStoreReady();return NativeMessageStore.setItemAsync(k,v,messageStoreOptions);},deleteItemAsync:async(k:string)=>{await messageStoreReady();return NativeMessageStore.deleteItemAsync(k,messageStoreOptions);}};
+import * as Crypto from 'expo-crypto';
+import { messageIsUuid,validateMessageEnvelope,messageReceiptValue } from './citizenReportMessagesClient';
+import type { MessageSession,MessageEnvelope,MessageReceipt } from './citizenReportMessagesClient';
+export type MessageJournalEntry={v:1;scope:string;reference:string;phase:'PREPARED'|'DISPATCHED'|'RESOLVED';envelope:MessageEnvelope;receipt:MessageReceipt|null};
+export type MessageJournal={head:MessageJournalEntry|null;entries:MessageJournalEntry[]};
+type Pointer={v:1;blob:string;parts:number;sha:string};
+let chain:Promise<unknown>=Promise.resolve(),working=false;
+const listeners=new Set<()=>void>();
+const notify=()=>listeners.forEach(fn=>fn());
+export const messageOperationBusy=()=>working;
+export const subscribeMessageOperation=(fn:()=>void)=>{listeners.add(fn);return()=>{listeners.delete(fn);};};
+export async function exclusiveMessageOperation<T>(work:()=>Promise<T>):Promise<T>{if(working)throw new Error('REVIEW_OPERATION_ALREADY_RUNNING');working=true;notify();try{return await work();}finally{working=false;notify();}}
+function serial<T>(work:()=>Promise<T>):Promise<T>{const p=chain.then(work,work);chain=p.then(()=>undefined,()=>undefined);return p;}
+const sha=(s:string)=>Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256,s);
+async function scope(s:MessageSession){if(!messageIsUuid(s.actor))throw new Error('INVALID_REVIEW_ACTOR');return 'report_messages_v1.'+s.role+'.'+s.actor+'.'+await sha(s.base);}
+async function index(key:string){const raw=await SecureStore.getItemAsync(key+'.index');if(raw===null)return [] as string[];const a:unknown=JSON.parse(raw);if(!Array.isArray(a)||a.length>20||!a.every(messageIsUuid)||new Set(a).size!==a.length)throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');return a as string[];}
+async function loadEntry(s:MessageSession,key:string,ref:string):Promise<MessageJournalEntry>{
+ if(!messageIsUuid(ref))throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');const raw=await SecureStore.getItemAsync(key+'.entry.'+ref);if(raw===null)throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');const p=JSON.parse(raw) as Pointer;if(p.v!==1||!messageIsUuid(p.blob)||!Number.isInteger(p.parts)||p.parts<1||p.parts>256||!/^[0-9a-f]{64}$/.test(p.sha))throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');let text='';for(let i=0;i<p.parts;i++){const part=await SecureStore.getItemAsync(key+'.blob.'+p.blob+'.'+i);if(part===null)throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');text+=part;}if(await sha(text)!==p.sha)throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');const e=JSON.parse(text) as MessageJournalEntry;
+ if(e.v!==1||e.scope!==key||e.reference!==ref||!['PREPARED','DISPATCHED','RESOLVED'].includes(e.phase))throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');e.envelope=validateMessageEnvelope(s.role,e.envelope);const expected=e.envelope.commandId;if(expected!==ref)throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');if(e.phase==='RESOLVED'){if(!e.receipt)throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');e.receipt=messageReceiptValue(s.role,e.envelope,e.receipt);}else if(e.receipt!==null)throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');return e;
+}
+async function saveEntry(s:MessageSession,key:string,e:MessageJournalEntry){const raw=JSON.stringify(e),chars=Array.from(raw),parts=Math.ceil(chars.length/320);if(parts<1||parts>256)throw new Error('REVIEW_ENVELOPE_TOO_LARGE');const blob=Crypto.randomUUID();for(let i=0;i<parts;i++)await SecureStore.setItemAsync(key+'.blob.'+blob+'.'+i,chars.slice(i*320,(i+1)*320).join(''));const p:Pointer={v:1,blob,parts,sha:await sha(raw)};await SecureStore.setItemAsync(key+'.entry.'+e.reference,JSON.stringify(p));const verified=await loadEntry(s,key,e.reference);if(JSON.stringify(verified)!==JSON.stringify(e))throw new Error('REVIEW_JOURNAL_UNCONFIRMED');return verified;}
+async function snapshot(s:MessageSession):Promise<MessageJournal>{const key=await scope(s),refs=await index(key),headRef=await SecureStore.getItemAsync(key+'.head'),entries:MessageJournalEntry[]=[];for(const ref of refs)entries.push(await loadEntry(s,key,ref));if(headRef!==null&&(!messageIsUuid(headRef)||!refs.includes(headRef)))throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');if(entries.some(e=>e.phase!=='RESOLVED'&&e.reference!==headRef))throw new Error('REVIEW_JOURNAL_CHECK_REQUIRED');return {head:headRef===null?null:entries.find(e=>e.reference===headRef)!,entries};}
+export const readMessageJournal=(s:MessageSession)=>serial(()=>snapshot(s));
+export const prepareMessageJournal=(s:MessageSession,input:MessageEnvelope)=>serial(async()=>{const key=await scope(s),old=await snapshot(s);if(old.head)throw new Error('RETAIN_EXISTING_REVIEW_REFERENCE');if(old.entries.length>=20)throw new Error('REVIEW_JOURNAL_LIMIT_NO_RECORDS_CLEARED');const e=validateMessageEnvelope(s.role,input),ref=e.commandId;
+ // Reserve index first. An interrupted preparation is fail-closed, never ignored.
+ if(old.entries.some(v=>v.reference===ref))throw new Error('REVIEW_REFERENCE_CONFLICT');await SecureStore.setItemAsync(key+'.index',JSON.stringify([...old.entries.map(v=>v.reference),ref]));await saveEntry(s,key,{v:1,scope:key,reference:ref,phase:'PREPARED',envelope:e,receipt:null});await SecureStore.setItemAsync(key+'.head',ref);const verified=await snapshot(s);if(verified.head?.reference!==ref)throw new Error('REVIEW_JOURNAL_UNCONFIRMED');return verified.head;
+});
+export const markMessageDispatched=(s:MessageSession,ref:string)=>serial(async()=>{const key=await scope(s),j=await snapshot(s),e=j.head;if(!e||e.reference!==ref||e.phase!=='PREPARED')throw new Error('REVIEW_REFERENCE_CANNOT_BE_RESENT');return saveEntry(s,key,{...e,phase:'DISPATCHED'});});
+export const resolveMessageJournal=(s:MessageSession,ref:string,receipt:MessageReceipt)=>serial(async()=>{const key=await scope(s),j=await snapshot(s),e=j.head;if(!e||e.reference!==ref)throw new Error('REVIEW_REFERENCE_CONFLICT');const verified=messageReceiptValue(s.role,e.envelope,receipt);if(e.phase==='RESOLVED'){if(JSON.stringify(e.receipt)!==JSON.stringify(verified))throw new Error('REVIEW_RECEIPT_CONFLICT');return e;}return saveEntry(s,key,{...e,phase:'RESOLVED',receipt:verified});});
+export const archiveResolvedMessageHead=(s:MessageSession,ref:string)=>serial(async()=>{const key=await scope(s),j=await snapshot(s);if(j.head?.reference!==ref||j.head.phase!=='RESOLVED'||!j.head.receipt)throw new Error('UNRESOLVED_REVIEW_MUST_REMAIN');await SecureStore.deleteItemAsync(key+'.head');const verified=await snapshot(s);if(verified.head!==null||!verified.entries.some(e=>e.reference===ref&&e.phase==='RESOLVED'))throw new Error('REVIEW_JOURNAL_UNCONFIRMED');});

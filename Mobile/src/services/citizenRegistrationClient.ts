@@ -1,0 +1,18 @@
+// CITIZEN_DEMO_REGISTRATION_MVP_V1. No automatic login, retry or auth cleanup.
+import axios from 'axios';
+import { appConfig } from '../config/appConfig';
+import { captureCitizenSessionBinding } from './citizenSessionService';
+import type { CitizenSessionBinding } from './citizenSessionService';
+import { currentCredentialSession } from './citizenPasswordClient';
+import { registrationEmail,registrationName,registrationPasswordAllowed,registrationUuid,registrationReplyValue,registrationOriginValue } from './citizenRegistrationContract';
+import type { RegistrationInput } from './citizenRegistrationContract';
+import { markRegistrationDispatched,markRegistrationResponse } from './citizenRegistrationJournal';
+export type RegistrationBinding=CitizenSessionBinding;
+export function sameRegistrationBinding(a:RegistrationBinding,b:RegistrationBinding){return a.backend===b.backend&&a.token===b.token&&a.fingerprint===b.fingerprint&&a.epoch===b.epoch;}
+export async function registrationBindingCurrent(b:RegistrationBinding){return appConfig.apiBaseUrl===b.backend&&sameRegistrationBinding(b,await captureCitizenSessionBinding());}
+export async function captureRegistrationBinding(){const b=await captureCitizenSessionBinding();if(!/^https:\/\//i.test(b.backend)||appConfig.apiBaseUrl!==b.backend)throw new Error('HTTPS_BACKEND_REQUIRED');return b;}
+async function check(b:RegistrationBinding,allowed:()=>boolean){if(!allowed()||!await registrationBindingCurrent(b)||!allowed())throw new Error('REGISTRATION_CONTEXT_CHANGED');}
+const api=(b:RegistrationBinding)=>axios.create({baseURL:b.backend,timeout:35000});
+export async function registrationContext(b:RegistrationBinding,allowed:()=>boolean){await check(b,allowed);const r=await api(b).get('/citizen/registration/context',{headers:{'Cache-Control':'no-store'}}),v=r.data;await check(b,allowed);if(r.status!==200||!v||Object.keys(v).sort().join('|')!==['available','transportReady','demoOnly'].sort().join('|')||v.available!==true||v.transportReady!==true||v.demoOnly!==true)throw new Error('REGISTRATION_NOT_READY');return {available:true,transportReady:true,demoOnly:true};}
+export async function submitRegistrationOnce(b:RegistrationBinding,input:RegistrationInput,allowed:()=>boolean){if(b.token!==null||!registrationUuid(input.registrationReference)||!registrationEmail(input.email)||!registrationName(input.displayName)||!registrationPasswordAllowed(input.password)||input.password!==input.confirmation)throw new Error('REGISTRATION_INPUT_NOT_ACCEPTED');await check(b,allowed);await markRegistrationDispatched(b.backend,input.registrationReference);await check(b,allowed);const r=await api(b).post('/citizen/registration',input,{headers:{'Cache-Control':'no-store'}});await check(b,allowed);if(r.status!==202)throw new Error('REGISTRATION_OUTCOME_UNCONFIRMED');const v=registrationReplyValue(r.data,input.registrationReference);await markRegistrationResponse(b.backend,input.registrationReference);return v;}
+export async function readOwnRegistrationOrigin(b:RegistrationBinding,allowed:()=>boolean){if(!b.token)throw new Error('NORMAL_CITIZEN_SIGN_IN_REQUIRED');await check(b,allowed);const s=await currentCredentialSession();await check(b,allowed);if(s.token!==b.token||s.base!==b.backend.replace(/\/+$/,''))throw new Error('REGISTRATION_CONTEXT_CHANGED');const r=await api(b).get('/citizen/registration/origin',{headers:{Authorization:'Bearer '+b.token,'Cache-Control':'no-store'}});await check(b,allowed);const o=registrationOriginValue(r.data);if(r.status!==200||o.citizenId!==s.actor||o.credentialVersion!==s.version)throw new Error('OWNED_ORIGIN_UNCONFIRMED');return o;}

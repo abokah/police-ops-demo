@@ -1,0 +1,34 @@
+// CITIZEN_REPORT_PHOTOS_MVP_V1. No redirect, token URL, automatic retry or raw logging.
+import { fetch as expoFetch } from 'expo/fetch';
+import { File } from 'expo-file-system';
+import * as Crypto from 'expo-crypto';
+import api from './citizenApi';
+import { getCitizenToken } from './citizenSessionService';
+import { isUuid } from './citizenReportJourneyClient';
+import type { ReportSession } from './citizenReportJourneyClient';
+export const PHOTO_MAX=8*1024*1024;
+export type PhotoEnvelope={reportId:string;submissionId:string;sha256Hex:string;byteLength:number;mimeType:'image/jpeg'|'image/png'};
+export type PhotoMetadata=PhotoEnvelope&{attachmentId:string;width:number;height:number;recordedAt:string};
+export function photoEnvelope(v:unknown):PhotoEnvelope {const x=v as PhotoEnvelope;if(!x||!isUuid(x.reportId)||!isUuid(x.submissionId)||typeof x.sha256Hex!=='string'||!/^[0-9a-f]{64}$/.test(x.sha256Hex)||!Number.isInteger(x.byteLength)||x.byteLength<1||x.byteLength>PHOTO_MAX||(x.mimeType!=='image/jpeg'&&x.mimeType!=='image/png'))throw new Error('INVALID_PHOTO_ENVELOPE');return {reportId:x.reportId,submissionId:x.submissionId,sha256Hex:x.sha256Hex,byteLength:x.byteLength,mimeType:x.mimeType};}
+export function photoMetadata(v:unknown):PhotoMetadata {const e=photoEnvelope(v),x=v as PhotoMetadata;if(!isUuid(x.attachmentId)||!Number.isInteger(x.width)||x.width<1||x.width>10000||!Number.isInteger(x.height)||x.height<1||x.height>10000||x.width*x.height>20000000||typeof x.recordedAt!=='string'||!/^\d{4}-\d\d-\d\dT.*Z$/.test(x.recordedAt))throw new Error('INVALID_PHOTO_METADATA');return {...e,attachmentId:x.attachmentId,width:x.width,height:x.height,recordedAt:x.recordedAt};}
+export function samePhoto(a:PhotoEnvelope,b:PhotoEnvelope){return a.reportId===b.reportId&&a.submissionId===b.submissionId&&a.sha256Hex===b.sha256Hex&&a.byteLength===b.byteLength&&a.mimeType===b.mimeType;}
+export async function photoDigest(bytes:Uint8Array){const copy=new Uint8Array(bytes);try{const value=await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256,copy);return Array.from(new Uint8Array(value),n=>n.toString(16).padStart(2,'0')).join('');}finally{copy.fill(0);}}
+export function photoMime(bytes:Uint8Array):'image/jpeg'|'image/png'{if(bytes.length>=8&&[137,80,78,71,13,10,26,10].every((n,i)=>bytes[i]===n))return 'image/png';if(bytes.length>=3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return 'image/jpeg';throw new Error('UNSUPPORTED_PHOTO');}
+export function photoDataUri(mime:string,bytes:Uint8Array){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';let out='';for(let i=0;i<bytes.length;i+=3){const a=bytes[i],b=bytes[i+1],c=bytes[i+2];out+=alphabet[a>>2]+alphabet[((a&3)<<4)|((b??0)>>4)]+(i+1<bytes.length?alphabet[((b&15)<<2)|((c??0)>>6)]:'=')+(i+2<bytes.length?alphabet[c&63]:'=');}return 'data:'+mime+';base64,'+out;}
+function endpoint(reportId:string,tail=''){if(!isUuid(reportId))throw new Error('INVALID_REPORT');const raw=api.defaults.baseURL;if(typeof raw!=='string')throw new Error('INVALID_API_BASE');const base=new URL(raw);if(!['http:','https:'].includes(base.protocol)||base.username||base.password||base.search||base.hash||base.pathname.replace(/\/$/,'')!=='/api/v1')throw new Error('INVALID_API_BASE');return raw.replace(/\/$/,'')+'/citizen/reports/'+reportId+'/photos'+tail;}
+async function token(s:ReportSession){if(await getCitizenToken()!==s.token)throw new Error('SESSION_CHANGED');}
+async function bounded(response:Awaited<ReturnType<typeof expoFetch>>,max:number):Promise<Uint8Array>{const reader=response.body?.getReader();if(!reader)throw new Error('PHOTO_STREAM_UNAVAILABLE');const parts:Uint8Array[]=[];let size=0;try{while(true){const item=await reader.read();if(item.done)break;const value=new Uint8Array(item.value);size+=value.length;if(size>max)throw new Error('PHOTO_RESPONSE_LIMIT');parts.push(value);}const out=new Uint8Array(size);let offset=0;for(const part of parts){out.set(part,offset);offset+=part.length;part.fill(0);}return out;}catch(e){try{await reader.cancel();}catch{}for(const part of parts)part.fill(0);throw e;}finally{reader.releaseLock();}}
+async function jsonResponse(response:Awaited<ReturnType<typeof expoFetch>>){const bytes=await bounded(response,16384);try{let text='';for(const b of bytes)text+=String.fromCharCode(b);return JSON.parse(text) as Record<string,unknown>;}finally{bytes.fill(0);}}
+async function get(s:ReportSession,reportId:string,tail:string,signal:AbortSignal){await token(s);const r=await expoFetch(endpoint(reportId,tail),{method:'GET',headers:{Authorization:'Bearer '+s.token},redirect:'error',signal});if(r.status!==200)throw new Error('PHOTO_READ_UNCONFIRMED');const v=await jsonResponse(r);await token(s);return v;}
+export async function photoList(s:ReportSession,reportId:string,signal:AbortSignal){const v=await get(s,reportId,'',signal);if(!Array.isArray(v.attachments)||v.attachments.length>3)throw new Error('INVALID_PHOTO_LIST');return v.attachments.map(x=>{const m=photoMetadata(x);if(m.reportId!==reportId)throw new Error('PHOTO_PARENT_CHANGED');return m;});}
+export async function photoRecover(s:ReportSession,e:PhotoEnvelope,signal:AbortSignal){const r=await get(s,e.reportId,'/uploads/'+e.submissionId,signal),m=photoMetadata(r.attachment);if(!samePhoto(e,m))throw new Error('PHOTO_REFERENCE_CONFLICT');return m;}
+export async function photoUpload(s:ReportSession,e:PhotoEnvelope,file:File,signal:AbortSignal){
+ await token(s);const body=new FormData();body.append('envelope',JSON.stringify(photoEnvelope(e)));body.append('photo',file as unknown as Blob,'citizen-report-photo.'+(e.mimeType==='image/png'?'png':'jpg'));
+ const r=await expoFetch(endpoint(e.reportId),{method:'POST',headers:{Authorization:'Bearer '+s.token},body,redirect:'error',signal});
+ if(r.status!==201||r.headers.get('x-citizen-photo-reference')!==e.submissionId)throw new Error('PHOTO_OUTCOME_UNCONFIRMED');const data=await jsonResponse(r),m=photoMetadata(data.attachment);await token(s);if(!samePhoto(e,m))throw new Error('PHOTO_REFERENCE_CONFLICT');return m;
+}
+export async function photoReadDataUri(s:ReportSession,m:PhotoMetadata,signal:AbortSignal){
+ await token(s);const r=await expoFetch(endpoint(m.reportId,'/'+m.attachmentId+'/file'),{method:'GET',headers:{Authorization:'Bearer '+s.token},redirect:'error',signal});
+ if(r.status!==200||r.headers.get('content-type')!==m.mimeType||r.headers.get('x-citizen-photo-sha256')!==m.sha256Hex||r.headers.get('content-length')!==String(m.byteLength))throw new Error('PHOTO_FILE_UNCONFIRMED');
+ const bytes=await bounded(r,PHOTO_MAX);try{await token(s);if(bytes.length!==m.byteLength||photoMime(bytes)!==m.mimeType||await photoDigest(bytes)!==m.sha256Hex)throw new Error('PHOTO_INTEGRITY');return photoDataUri(m.mimeType,bytes);}finally{bytes.fill(0);}
+}
